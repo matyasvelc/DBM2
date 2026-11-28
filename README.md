@@ -26,7 +26,8 @@ na výhru v další ranked hře (Ranked Solo/Duo, data z Riot Games API).
 │   ├── models.py      # prediktivní modely (GroupKFold podle hráče)
 │   ├── profiles.py    # profily hráčů, reliabilita, clustering
 │   ├── simulate.py    # syntetická data se známým efektem (validace metodiky)
-│   └── plotting.py    # jednotný styl grafů
+│   ├── plotting.py    # jednotný styl grafů
+│   └── run_all.py     # pipeline + spuštění všech notebooků
 ├── reports/figures/   # grafy (generují notebooky)
 ├── docs/dokumentace.md
 ├── TODOs.md           # otevřené otázky a rozhodnutí čekající na data
@@ -48,6 +49,9 @@ python -m tilt.anonymize          # hashování PUUID / matchId
 python -m tilt.features           # lag atributy, sessions, z-score výkonu
 
 python -m jupyter lab             # notebooky 01 → 04
+
+# nebo vše po stažení dat najednou (pipeline + notebooky s uloženými výstupy, ~25 min):
+python -m tilt.run_all
 ```
 
 Pro reprodukci analýzy bez API klíče stačí anonymizovaný dataset v `data/processed/`

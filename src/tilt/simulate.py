@@ -50,6 +50,24 @@ def simulate_games(n_players: int = 120, n_games: int = 80, tilt_effect: float =
     return pd.DataFrame(rows)
 
 
+def resimulate_wins(real: pd.DataFrame, tilt_effect: float = 0.0, k: int = 2,
+                    seed: int = config.RANDOM_STATE) -> pd.DataFrame:
+    """Fast variant for power simulations: real feature table (sorted by player/time)
+    with `win` re-generated and the win-derived lags (prev_win, loss streaks) recomputed.
+    Skips the full feature rebuild, which is ~50x slower."""
+    from .stats_tests import _streak_before
+
+    r = real.sort_values(["player_id", "game_start_dt"]).reset_index(drop=True)
+    sim = simulate_on_real_structure(r, tilt_effect=tilt_effect, k=k, seed=seed)
+    win = sim["win"].to_numpy()
+    first = (r["player_id"] != r["player_id"].shift()).to_numpy()
+    r["win"] = win
+    r["prev_win"] = pd.Series(win).shift(1).where(~first)
+    r["loss_streak"] = _streak_before(win, first, 0)
+    r["session_loss_streak"] = _streak_before(win, first | r["new_session"].to_numpy(), 0)
+    return r
+
+
 def simulate_on_real_structure(real: pd.DataFrame, tilt_effect: float = 0.0,
                                perf_effect: float = 0.0, k: int = 2,
                                seed: int = config.RANDOM_STATE) -> pd.DataFrame:

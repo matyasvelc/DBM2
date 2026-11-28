@@ -11,6 +11,8 @@ Post-game targets / outcome measures:
 - win
 - z-scores of per-minute metrics within (player, position) -> removes role & skill level
 - perf_index: mean of z-scores (deaths sign flipped) = "how well did I play vs. my usual"
+- perf_pc1: 1st principal component of the same z-scores (sensitivity check of the weights)
+- prev_perf_index: perf_index of the previous game (regression-to-the-mean control)
 
 Lead attributes (for selection-bias analysis, NOT for prediction):
 - continues_session: player starts another game within SESSION_GAP_MIN after this one
@@ -58,7 +60,7 @@ def _streak_before(results: pd.Series, value: int) -> pd.Series:
     return pd.Series(out, index=results.index)
 
 
-def _per_player(g: pd.DataFrame) -> pd.DataFrame:
+def _per_player(g: pd.DataFrame, session_gap_min: float) -> pd.DataFrame:
     g = g.sort_values("game_start_dt").copy()
     win = g["win"]
 
@@ -70,7 +72,7 @@ def _per_player(g: pd.DataFrame) -> pd.DataFrame:
     # sessions
     gap = (g["game_start_dt"] - g["game_end_dt"].shift(1)).dt.total_seconds() / 60
     g["gap_min"] = gap
-    g["new_session"] = gap.isna() | (gap > config.SESSION_GAP_MIN)
+    g["new_session"] = gap.isna() | (gap > session_gap_min)
     g["session_id"] = g["new_session"].cumsum()
     sess = g.groupby("session_id", sort=False)
     g["game_in_session"] = sess.cumcount() + 1
@@ -80,7 +82,7 @@ def _per_player(g: pd.DataFrame) -> pd.DataFrame:
 
     # lead: does the player keep playing after this game?
     next_gap = gap.shift(-1)
-    g["continues_session"] = (next_gap <= config.SESSION_GAP_MIN).astype(int)
+    g["continues_session"] = (next_gap <= session_gap_min).astype(int)
     g.loc[next_gap.isna(), "continues_session"] = np.nan  # last game: unknown
 
     # champion / role behaviour
@@ -108,11 +110,29 @@ def _within_z(df: pd.DataFrame) -> pd.DataFrame:
     signed = pd.concat([df[f"z_{m}"] * s for m, s in PERF_METRICS.items()], axis=1)
     df["perf_index"] = signed.mean(axis=1, skipna=False)
     df["below_usual"] = (df["perf_index"] < 0).astype(float).where(df["perf_index"].notna())
+
+    # Alternative index for sensitivity analysis: 1st principal component of the signed
+    # z-scores (data-driven weights instead of equal ones), oriented like perf_index.
+    ok = signed.notna().all(axis=1)
+    X = signed[ok].to_numpy()
+    _, _, vt = np.linalg.svd(X - X.mean(0), full_matrices=False)
+    w = vt[0] * np.sign(vt[0].sum())
+    df["perf_pc1"] = np.nan
+    df.loc[ok, "perf_pc1"] = (X - X.mean(0)) @ w / np.sqrt(len(w))
+    df.attrs["perf_pc1_weights"] = dict(zip(PERF_METRICS, w.round(3)))
+
+    # lag of performance: controls regression to the mean after a bad game
+    df = df.sort_values(["player_id", "game_start_dt"])
+    df["prev_perf_index"] = df.groupby("player_id")["perf_index"].shift(1)
     return df
 
 
-def build_features(df: pd.DataFrame) -> pd.DataFrame:
-    df = df.groupby("player_id", group_keys=False)[df.columns].apply(_per_player)
+def build_features(df: pd.DataFrame, session_gap_min: float = config.SESSION_GAP_MIN
+                   ) -> pd.DataFrame:
+    """All features; `session_gap_min` is a parameter so the session threshold can be
+    varied in sensitivity analysis without touching config."""
+    df = df.groupby("player_id", group_keys=False)[df.columns].apply(
+        _per_player, session_gap_min=session_gap_min)
     local = df["game_start_dt"].dt.tz_convert(LOCAL_TZ)
     df["hour"] = local.dt.hour
     df["weekday"] = local.dt.weekday
@@ -126,6 +146,7 @@ def main() -> None:
     df.to_parquet(OUT_FILE, index=False)
     log.info("Saved %s (%d rows x %d cols)", OUT_FILE, *df.shape)
     log.info("perf_index available for %.1f %% of rows", 100 * df["perf_index"].notna().mean())
+    log.info("perf_pc1 weights: %s", df.attrs.get("perf_pc1_weights"))
 
 
 if __name__ == "__main__":
